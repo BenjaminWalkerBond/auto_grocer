@@ -271,7 +271,7 @@ async def run_graphql_cart_ops(ingredient_list, store_id, do_clear=True, quantit
     try:
         # Make sure the active store matches the one we search/price against.
         try:
-            store_result = await client.select_store(str(store_id))
+            store_result = await client.select_store(str(store_id), ignore_conflicts=True)
             if isinstance(store_result, dict) and store_result.get("error"):
                 print(
                     f"    ⚠️  Could not select store {store_id}: "

@@ -395,7 +395,7 @@ uv run python -m auto_grocer.mcp_server
 
 ```bash
 # Build the MCP image (Python 3.12 + Chromium + Xvfb)
-docker compose -f docker/docker-compose.yml build mcp
+docker compose --env-file .env -f docker/docker-compose.yml build mcp
 
 # Start just the database (optional; the MCP server starts it automatically)
 docker compose --env-file .env -f docker/docker-compose.yml up -d postgres

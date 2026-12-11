@@ -28,7 +28,7 @@ _NODRIVER_API_NOTES = (
     "  * `tab` is a nodriver Tab. Navigation: `await tab.get(url)`.\n"
     "  * Find one element: `await tab.select(css, timeout=10)` (raises on miss).\n"
     "  * Find many: `await tab.select_all(css, timeout=5)`.\n"
-    "  * XPath: `await tab.xpath(xpath, timeout=2.5)` -> list.\n"
+    "  * XPath: `await xpath_all(tab, xpath)` -> list. Never call `tab.xpath`.\n"
     "  * Text search: `await tab.find('some text', best_match=True)`.\n"
     "  * Element: `await el.click()`, `await el.send_keys(text)`, "
     "`await el.scroll_into_view()`, `await el.apply('(e)=>e.click()')`.\n"
@@ -148,7 +148,8 @@ async def self_healing_call(
         The function's return value on success.
 
     Raises:
-        The last exception if all retries are exhausted.
+        The function's own exception if retries are exhausted or if the repair
+        request itself fails.
     """
     if client is None:
         raise RuntimeError(
@@ -207,7 +208,14 @@ async def self_healing_call(
                     messages=[{"role": "user", "content": message_content}],
                 )
 
-            response = await asyncio.to_thread(_call_claude)
+            try:
+                response = await asyncio.to_thread(_call_claude)
+            except Exception as heal_error:  # noqa: BLE001
+                print(
+                    f"    ⚠️  self_healing unavailable ({type(heal_error).__name__}: "
+                    f"{heal_error}). Raising the original error."
+                )
+                raise e from heal_error
             new_code = _extract_function_code(_response_text(response))
 
             namespace = {**func.__globals__}

@@ -17,6 +17,7 @@ import httpx
 import structlog
 
 from auto_grocer_mcp.auth.session import get_httpx_cookies, is_authenticated
+from auto_grocer_mcp.clients.impersonate import make_async_client
 from auto_grocer_mcp.models import (
     Coupon,
     CouponCategory,
@@ -158,9 +159,9 @@ PERSISTED_QUERY_DOCUMENTS: dict[str, str] = dict(_BUILTIN_QUERY_DOCUMENTS)
 # full query up front instead of paying a guaranteed PersistedQueryNotFound.
 _FULL_QUERY_OPERATIONS: set[str] = set()
 
-# Operations for which an automatic browser hash-refresh cannot help: the failure
-# is APQ registration (evicted query), not a rotated hash. For these we fail fast
-# with clear guidance instead of launching a doomed multi-minute browser capture.
+# Operations that never start an automatic browser hash-refresh. Capturing the
+# store change clicks through HEB's store picker and changes the account's store,
+# so the user has to ask for it by running capture_hashes.
 _APQ_ONLY_OPERATIONS = {"SelectPickupFulfillment"}
 
 
@@ -454,8 +455,8 @@ class HEBGraphQLClient:
     async def _get_client(self) -> httpx.AsyncClient:
         """Get or create basic HTTP client (no auth cookies)."""
         if self._client is None:
-            self._client = httpx.AsyncClient(
-                timeout=httpx.Timeout(30.0),
+            self._client = make_async_client(
+                timeout=30.0,
                 headers={
                     "Content-Type": "application/json",
                     "Accept": "application/json",
@@ -482,8 +483,8 @@ class HEBGraphQLClient:
         if not cookies:
             return None
 
-        self._auth_client = httpx.AsyncClient(
-            timeout=httpx.Timeout(30.0),
+        self._auth_client = make_async_client(
+            timeout=30.0,
             headers=self._BROWSER_HEADERS,
             cookies=cookies,
             follow_redirects=True,
@@ -627,11 +628,9 @@ class HEBGraphQLClient:
                     # 2) Operations a browser hash-refresh cannot fix: fail fast.
                     if operation_name in _APQ_ONLY_OPERATIONS:
                         raise PersistedQueryNotFoundError(
-                            f"'{operation_name}' could not be resolved. Its full query "
-                            "document has not been captured yet, so an automatic hash "
-                            "refresh cannot help (the query is evicted from HEB's APQ "
-                            "cache). Run the capture_hashes tool once - it now records "
-                            "the query document - then retry."
+                            f"HEB did not recognize the saved hash for '{operation_name}', "
+                            "and no query document is saved for it. HEB has most likely "
+                            "changed the hash. Run the capture_hashes tool, then retry."
                         ) from e
                     # 3) Rotated-hash path: non-blocking background hash refresh.
                     status = None if refreshed else await _attempt_hash_refresh(operation_name)
@@ -2274,11 +2273,9 @@ class HEBGraphQLClient:
                 #    guidance instead of launching a doomed multi-minute capture.
                 if operation_name in _APQ_ONLY_OPERATIONS:
                     raise PersistedQueryNotFoundError(
-                        f"'{operation_name}' could not be resolved. Its full query "
-                        "document has not been captured yet, so an automatic hash "
-                        "refresh cannot help (the query is evicted from HEB's APQ "
-                        "cache). Run the capture_hashes tool once - it now records "
-                        "the query document - then retry."
+                        f"HEB did not recognize the saved hash for '{operation_name}', "
+                        "and no query document is saved for it. HEB has most likely "
+                        "changed the hash. Run the capture_hashes tool, then retry."
                     ) from e
                 # 3) Rotated-hash path: non-blocking background hash refresh.
                 status = None if refreshed else await _attempt_hash_refresh(operation_name)

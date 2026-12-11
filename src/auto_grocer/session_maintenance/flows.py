@@ -597,8 +597,30 @@ async def reserve_time_slot(tab):
 # ---------------------------------------------------------------------------
 # change_store_via_ui
 # ---------------------------------------------------------------------------
-async def change_store_via_ui(tab, search_text):
-    """Exercise HEB's store-change UI (StoreSearch + SelectPickupFulfillment)."""
+# Clicks "Select Store" on another card that supports online shopping. In-store
+# only cards say "Switch to in-store", so their aria-label does not match.
+_SELECT_OTHER_STORE_JS = (
+    "(() => {"
+    "  const b = document.querySelector("
+    "    '[data-qe-id=\"storeCard\"] "
+    "[data-qe-id=\"selectStoreButton\"][aria-label^=\"Select Store\"]');"
+    "  if (!b) return false;"
+    "  b.click(); return true;"
+    "})()"
+)
+
+
+async def change_store_via_ui(tab, search_text, store_id=None, allow_switch=True):
+    """Exercise HEB's store-change UI (StoreSearch + SelectPickupFulfillment).
+
+    When ``store_id`` is given, select the result card whose "Store details"
+    link ends in ``-<store_id>`` (e.g. /heb-store/tx/san-marcos/mccarty-lane-h-e-b-822)
+    and raise if it is not among the results, instead of clicking the first one.
+
+    HEB sends no SelectPickupFulfillment request when the target store is already
+    selected. With ``allow_switch``, the flow then selects another store and
+    comes back, so that the request can be captured.
+    """
     print("  Step 1: Opening the store/fulfillment selector...")
     await tab.get(HEB_HOME)
     await random_time()
@@ -699,6 +721,52 @@ async def change_store_via_ui(tab, search_text):
     await random_time()
     await random_time()
 
+    if store_id:
+        print(f"  Step 4: Selecting store #{store_id}...")
+        js = (
+            "(() => {"
+            "  const id = %s;"
+            "  const cards = [...document.querySelectorAll('[data-qe-id=\"storeCard\"]')];"
+            "  if (!cards.length) return 'NOTREADY';"
+            "  const card = cards.find(c => [...c.querySelectorAll('a[href*=\"/heb-store/\"]')]"
+            "    .some(a => a.getAttribute('href').endsWith('-' + id)));"
+            "  if (!card) return 'NOTFOUND';"
+            "  if (card.querySelector('[data-qe-id=\"selectedStoreButton\"]')) return 'ALREADY';"
+            "  const b = card.querySelector('[data-qe-id=\"selectStoreButton\"]');"
+            "  if (!b) return 'NOBUTTON';"
+            "  b.scrollIntoView({block: 'center'}); b.click(); return 'CLICKED';"
+            "})()"
+        ) % json.dumps(str(store_id))
+        result = "NOTREADY"
+        for _ in range(10):
+            result = await tab.evaluate(js)
+            if result != "NOTREADY":
+                break
+            await asyncio.sleep(1)
+        if result == "CLICKED":
+            print(f"    ✓ Selected store #{store_id}")
+            await random_time()
+            return True
+        if result == "ALREADY":
+            if not allow_switch:
+                raise Exception(f"Store #{store_id} is still selected after switching.")
+            print(f"    ↔ Store #{store_id} is already selected; switching away and back")
+            if not await tab.evaluate(_SELECT_OTHER_STORE_JS):
+                raise Exception("Found no other store to switch to.")
+            await random_time()
+            try:
+                return await change_store_via_ui(tab, search_text, store_id, False)
+            except Exception:
+                print(
+                    f"    ⚠️  Could not switch back. Check the store on heb.com; "
+                    f"it should be #{store_id}."
+                )
+                raise
+        raise Exception(
+            f"Store #{store_id} not selectable in search results for "
+            f"'{search_text}' (result: {result})."
+        )
+
     print("  Step 4: Selecting the first store result...")
     for xp in [
         '//button[contains(., "Selected Store")]',
@@ -717,8 +785,7 @@ async def change_store_via_ui(tab, search_text):
         await random_time()
         return True
 
-    print("    ⚠️  Could not click a store-select button; StoreSearch may still be captured.")
-    return True
+    raise Exception("Could not click a store-select button in the search results.")
 
 
 # ---------------------------------------------------------------------------

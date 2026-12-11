@@ -61,7 +61,7 @@ async def _select_store(store_id):
 
     client = HEBGraphQLClient()
     try:
-        return await client.select_store(str(store_id))
+        return await client.select_store(str(store_id), ignore_conflicts=True)
     finally:
         await client.close()
 

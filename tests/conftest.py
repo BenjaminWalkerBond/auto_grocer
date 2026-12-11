@@ -1,6 +1,11 @@
 """Pytest configuration and fixtures."""
 
+import os
+
 import pytest
+
+# Unit tests mock HTTP with httpx-level fakes; use plain httpx, not curl_cffi.
+os.environ.setdefault("HEB_HTTP_IMPERSONATE", "off")
 
 
 @pytest.fixture(autouse=True)
