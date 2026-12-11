@@ -262,6 +262,25 @@ async def shop_mode(browser, tab, logger, ingredient_list, store_id, *,
         await _prompt("\nPress Enter to close the browser and exit...")
 
 
+def _report_capture(hashes, target_operation, failed_steps) -> bool:
+    """Print and return whether the capture got what was asked for.
+
+    A targeted run succeeds only if the requested hash was seen. A full walk
+    succeeds only if every step completed.
+    """
+    if target_operation:
+        if target_operation in hashes:
+            return True
+        print(f"\n❌ The hash for '{target_operation}' was NOT captured.")
+    elif not failed_steps:
+        return True
+    else:
+        print("\n❌ Capture incomplete. Some hashes may still be stale.")
+    for step in failed_steps:
+        print(f"   - {step[:200]}")
+    return False
+
+
 async def update_graphql_hashes_mode(browser, tab, logger, store_id, store_search_address,
                                      target_operation=""):
     print("\n🔄 UPDATE GRAPHQL HASHES MODE (CDP capture)\n")
@@ -274,12 +293,14 @@ async def update_graphql_hashes_mode(browser, tab, logger, store_id, store_searc
 
     capturer = GraphQLHashCapturer(tab)
     await capturer.start()
+    failed_steps = []
 
     async def _run_step(label, fn, *args):
         print(f"\n{label}")
         try:
             await self_healing_call(fn, *args, tab=tab, logger=logger)
         except Exception as e:  # noqa: BLE001
+            failed_steps.append(f"{label} {type(e).__name__}: {e}")
             print(f"⚠️  {label} incomplete ({type(e).__name__}: {e}) - continuing")
             try:
                 await logger.log_failure(
@@ -302,7 +323,7 @@ async def update_graphql_hashes_mode(browser, tab, logger, store_id, store_searc
             "\n❌ No authenticated session to seed from. Run "
             "OPERATION=login_export first, then retry capture_hashes."
         )
-        return
+        return False
     print("\n🏠 Loading homepage (using seeded session) to trigger navigation queries...")
     await tab.get(flows.HEB_HOME)
     await flows.random_time()
@@ -323,7 +344,7 @@ async def update_graphql_hashes_mode(browser, tab, logger, store_id, store_searc
 
         search_text = store_search_address or "78701"
         await _run_step(f"🏪 Exercising store search/change (near '{search_text}')...",
-                        flows.change_store_via_ui, tab, search_text)
+                        flows.change_store_via_ui, tab, search_text, store_id)
         await _run_step("🧾 Walking into checkout to trigger timeslot/checkout queries...",
                         flows.checkout, tab)
 
@@ -335,7 +356,7 @@ async def update_graphql_hashes_mode(browser, tab, logger, store_id, store_searc
     elif flow_group == "store":
         search_text = store_search_address or "78701"
         await _run_step(f"🏪 Exercising store search/change (near '{search_text}')...",
-                        flows.change_store_via_ui, tab, search_text)
+                        flows.change_store_via_ui, tab, search_text, store_id)
     elif flow_group == "cart":
         await _run_step("🛒 Visiting cart to trigger cart estimate query...", flows.visit_cart, tab)
     elif flow_group == "item":
@@ -356,7 +377,7 @@ async def update_graphql_hashes_mode(browser, tab, logger, store_id, store_searc
     if not hashes:
         print("\n❌ No GraphQL hashes captured.")
         await _prompt("Press Enter to close the browser and exit...")
-        return
+        return False
 
     path, samples_path = capturer.save()
     print("\n" + "=" * 60)
@@ -374,7 +395,9 @@ async def update_graphql_hashes_mode(browser, tab, logger, store_id, store_searc
     # reintroduce the login/hash coupling.
     print("\n🔐 Re-exporting session (refreshes the rotating reese84 token)...")
     await export_session_to_authjson(browser, tab, store_id=store_id)
+    ok = _report_capture(hashes, target_operation, failed_steps)
     await _prompt("\nPress Enter to close the browser and exit...")
+    return ok
 
 
 # ---------------------------------------------------------------------------
@@ -431,16 +454,18 @@ async def main():
     tab = await browser.get(flows.HEB_HOME)
     print("✓ Browser started\n")
 
+    ok = True
     try:
         if operation == "login_export":
             await login_export_mode(browser, tab, logger, store_id)
         elif operation == "capture_hashes":
-            await update_graphql_hashes_mode(browser, tab, logger, store_id,
-                                            store_search_address, target_operation)
+            ok = await update_graphql_hashes_mode(browser, tab, logger, store_id,
+                                                  store_search_address, target_operation)
         else:  # shop
             await shop_mode(browser, tab, logger, ingredient_list, store_id,
                             via_graphql=via_graphql, checkout=checkout)
     except Exception as e:  # noqa: BLE001
+        ok = False
         print(f"\n❌ Unexpected error: {e}")
         try:
             await logger.log_failure(
@@ -452,6 +477,7 @@ async def main():
         print("\nClosing browser...")
         await stop_browser(browser)
         print("✓ Browser closed\n")
+    return ok
 
 
 def cli() -> None:
@@ -461,7 +487,11 @@ def cli() -> None:
     unreliable with it). Exposed as the ``auto-grocer`` console script.
     """
     # nodriver ships its own loop helper; asyncio.run is unreliable with it.
-    nodriver.loop().run_until_complete(main())
+    ok = nodriver.loop().run_until_complete(main())
+    # Only capture_hashes callers read the exit code to detect a failed run.
+    operation = (os.environ.get("OPERATION") or "").strip().lower()
+    if ok is False and operation == "capture_hashes":
+        sys.exit(1)
 
 
 if __name__ == "__main__":

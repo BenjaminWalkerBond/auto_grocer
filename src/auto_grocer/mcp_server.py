@@ -375,11 +375,13 @@ def _capture_hashes(target_operation: str = "") -> dict:
         _reload_session_caches()
         authed = _is_authed()
         hashes_ok = _hashes_ok() if authed else False
-        ok = authed and hashes_ok
+        # A non-zero exit means the flow did not capture everything it was asked
+        # for, even when the cheap hashes_ok probe still passes.
+        ok = authed and hashes_ok and proc.returncode == 0
         if not ok:
             print(
-                "[auto-grocer] capture_hashes finished but session/hashes still "
-                f"invalid (returncode={proc.returncode}, authenticated={authed}, "
+                "[auto-grocer] capture_hashes did not fully succeed "
+                f" (returncode={proc.returncode}, authenticated={authed}, "
                 f"hashes_ok={hashes_ok}).",
                 file=sys.stderr,
             )
